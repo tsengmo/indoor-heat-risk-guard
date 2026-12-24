@@ -1,1 +1,470 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>室內高溫風險守護 Indoor Heat Risk Guard</title><style>body{font-family:system-ui,"Noto Sans TC",sans-serif;margin:0;background:#1c1005;color:#fff7ed}main{max-width:960px;margin:auto;padding:24px}.sub{color:#fed7aa}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}.card{background:#2b1a08;border:1px solid #7c4a12;border-radius:16px;padding:18px}.big{font-size:2.2rem;font-weight:800}input{width:100%}button{background:#f97316;color:#fff;border:0;padding:12px 18px;border-radius:10px;font-weight:700;cursor:pointer;margin:4px}button.alt{background:#0ea5e9}.ok{color:#4ade80}.warn{color:#fbbf24}.bad{color:#f87171}code{color:#7dd3fc}footer{color:#d6b48c;margin-top:24px}li{margin:6px 0}</style></head><body><main><h1>🌡️ 室內高溫風險守護</h1><p class="sub">Indoor Heat Risk Guard｜ESP32 + SHT31 溫濕度 + MQTT 長照 AIoT 儀表板（示範模擬，可接真實感測器）</p><div class="grid"><section class="card"><h2>室內溫度</h2><div class="big" id="tLabel">28.0°C</div><input type="range" id="temp" min="20" max="40" step="0.5" value="28"></section><section class="card"><h2>相對濕度</h2><div class="big" id="hLabel">65%</div><input type="range" id="hum" min="30" max="95" value="65"></section><section class="card"><h2>熱指數 Heat Index</h2><div class="big" id="hi">—</div><p id="risk">—</p></section><section class="card"><h2>今日補水</h2><div class="big" id="water">0 / 8 杯</div><button class="alt" onclick="drink()">喝了一杯水 💧</button></section></div><section class="card" style="margin-top:16px"><h2>建議行動</h2><p id="advice">—</p><button onclick="preset(26,55)">舒適情境</button><button onclick="preset(31,75)">悶熱情境</button><button onclick="preset(35,85)">危險情境</button><h3>事件紀錄</h3><ul id="log"></ul></section><section class="card" style="margin-top:16px"><h2>系統架構</h2><p>ESP32 每分鐘讀取 SHT31 溫濕度，計算熱指數後以 MQTT <code>care/room/heat</code> 上報；達警戒級自動語音提醒補水與開電扇，達危險級通知照護者並建議開啟冷氣。長者對熱的感受較遲鈍，室內悶熱常被忽略，本系統把風險量化成看得懂的燈號。</p></section><footer>作者：曾默（tsengmo）｜MIT License｜本頁為示範，不取代醫療專業判斷；疑似中暑請立即就醫。</footer></main><script>let cups=0,last='';const $=id=>document.getElementById(id);function log(m){let li=document.createElement('li');li.textContent=new Date().toLocaleTimeString('zh-TW')+' '+m;$('log').prepend(li)}function heatIndex(t,r){let f=t*9/5+32;let hi=-42.379+2.04901523*f+10.14333127*r-0.22475541*f*r-0.00683783*f*f-0.05481717*r*r+0.00122874*f*f*r+0.00085282*f*r*r-0.00000199*f*f*r*r;return (hi-32)*5/9}function render(){let t=+$('temp').value,h=+$('hum').value,hi=heatIndex(t,h);$('tLabel').textContent=t.toFixed(1)+'°C';$('hLabel').textContent=h+'%';$('hi').textContent=hi.toFixed(1)+'°C';let level,cls,advice;if(hi<27){level='🟢 安全';cls='big ok';advice='環境舒適，維持正常作息與飲水即可。'}else if(hi<32){level='🟡 留意';cls='big warn';advice='開始悶熱：開窗或電扇通風，提醒長者喝水、穿寬鬆衣物。'}else if(hi<38){level='🟠 警戒';cls='big warn';advice='熱傷害風險上升：開啟冷氣或移至涼爽處，每小時補水 200ml，避免外出與劇烈活動。'}else{level='🔴 危險';cls='big bad';advice='立即降溫並通知照護者！移至陰涼處、鬆開衣物、補充電解質；若意識不清或體溫過高立即送醫。'}$('risk').textContent=level;$('hi').className=cls;$('advice').textContent=advice;if(level!==last){if(last)log('風險等級變更：'+level+'（熱指數 '+hi.toFixed(1)+'°C）');last=level}}function preset(t,h){$('temp').value=t;$('hum').value=h;render()}function drink(){cups=Math.min(8,cups+1);$('water').textContent=cups+' / 8 杯';log('補水一杯，今日累計 '+cups+' 杯')}$('temp').oninput=render;$('hum').oninput=render;render();log('系統就緒，開始監測室內溫濕度');</script></body></html>
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>室內熱傷害風險守護｜Indoor Heat Risk Guard</title>
+<meta name="description" content="ESP32 + SHT31 + PIR 室內熱傷害風險守護：熱指數、室內 WBGT 近似、活動量下降與補水提醒模擬儀表板">
+<style>
+:root{
+  --bg:#fff7ed; --bg2:#ffedd5; --card:#ffffff; --ink:#431407; --muted:#7c5a4a;
+  --line:#fed7aa; --accent:#ea580c; --accent2:#dc2626; --amber:#f59e0b;
+  --green:#16a34a; --teal:#0d9488; --blue:#0284c7; --radius:18px;
+  --shadow:0 10px 30px rgba(154,52,18,.10);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;background:linear-gradient(160deg,var(--bg),#fff 55%,#ecfeff);color:var(--ink)}
+a{color:var(--accent)}
+header{padding:28px 20px 14px;max-width:1180px;margin:auto}
+.badge{display:inline-flex;gap:8px;align-items:center;background:#ffedd5;border:1px solid var(--line);color:#9a3412;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700}
+h1{font-size:clamp(28px,5vw,46px);margin:14px 0 8px;letter-spacing:.02em}
+h1 .hot{color:var(--accent2)}
+.sub{color:var(--muted);line-height:1.7;max-width:860px;margin:0}
+main{max-width:1180px;margin:auto;padding:14px 20px 40px}
+.grid{display:grid;gap:16px}
+.kpis{grid-template-columns:repeat(4,1fr)}
+.two{grid-template-columns:1.55fr 1fr}
+.three{grid-template-columns:repeat(3,1fr)}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(2,1fr)}.two,.three{grid-template-columns:1fr}}
+@media(max-width:480px){.kpis{grid-template-columns:1fr 1fr}header,main{padding-left:14px;padding-right:14px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.card h2{margin:0 0 12px;font-size:18px;display:flex;align-items:center;gap:9px}
+.card h3{margin:0 0 8px;font-size:15px}
+.icon{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#ffedd5;flex:0 0 auto}
+.icon svg{width:20px;height:20px;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.kpi .label{color:var(--muted);font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center}
+.kpi .value{font-size:clamp(30px,4vw,42px);font-weight:900;line-height:1.15;margin:6px 0 2px}
+.kpi .unit{font-size:16px;color:var(--muted);font-weight:700}
+.kpi .note{color:var(--muted);font-size:13px;line-height:1.55}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800}
+.pill.ok{background:#dcfce7;color:#166534}.pill.warn{background:#fef3c7;color:#92400e}
+.pill.danger{background:#fee2e2;color:#991b1b}.pill.info{background:#e0f2fe;color:#075985}
+.risk-wrap{display:grid;grid-template-columns:170px 1fr;gap:18px;align-items:center}
+@media(max-width:560px){.risk-wrap{grid-template-columns:1fr;justify-items:center;text-align:center}}
+.gauge{position:relative;width:164px;height:164px}
+.gauge svg{transform:rotate(-90deg)}
+.gauge .center{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
+.gauge .score{font-size:46px;font-weight:900;line-height:1}
+.gauge .of{color:var(--muted);font-size:12px;font-weight:700}
+.bar{height:10px;background:#ffedd5;border-radius:999px;overflow:hidden;margin:6px 0 12px}
+.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--green),var(--amber),var(--accent2));transition:width .6s}
+.factor{display:grid;grid-template-columns:110px 1fr 44px;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
+.factor b{color:var(--ink);text-align:right}
+canvas{width:100%;height:250px;display:block}
+.legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:8px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+button{font:inherit;font-weight:800;border:1px solid var(--line);background:#fff7ed;color:#9a3412;padding:9px 14px;border-radius:999px;cursor:pointer}
+button:hover,button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+label.slider{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 4px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.alert{border-radius:14px;padding:13px 14px;margin:10px 0;line-height:1.65;font-size:14px;border:1px solid}
+.alert.red{background:#fef2f2;border-color:#fecaca}.alert.amber{background:#fffbeb;border-color:#fde68a}
+.alert.green{background:#f0fdf4;border-color:#bbf7d0}.alert.blue{background:#f0f9ff;border-color:#bae6fd}
+.alert b{display:block;margin-bottom:2px}
+.timeline{list-style:none;margin:0;padding:0}
+.timeline li{display:flex;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line);font-size:14px;line-height:1.6}
+.timeline li:last-child{border-bottom:0}
+.time{font-weight:900;color:var(--accent);white-space:nowrap}
+.water{display:flex;gap:8px;margin:12px 0}
+.cup{flex:1;height:44px;border:2px solid #bae6fd;border-radius:8px 8px 14px 14px;position:relative;overflow:hidden;background:#f0f9ff}
+.cup>i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(#38bdf8,#0284c7);transition:height .5s}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:9px 8px;border-bottom:1px solid #ffedd5;text-align:left;line-height:1.55}
+th{color:var(--muted)}
+code{background:#fff7ed;border:1px solid var(--line);padding:1px 6px;border-radius:6px;font-size:12.5px;word-break:break-all}
+.advice{font-size:15px;line-height:1.85}
+.advice li{margin:6px 0}
+footer{max-width:1180px;margin:auto;padding:0 20px 34px;color:var(--muted);font-size:13px;line-height:1.8}
+.disclaimer{background:#fffbeb;border:1px solid #fde68a;border-radius:14px;padding:14px 16px}
+.mqtt{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#431407;color:#fed7aa;border-radius:14px;padding:14px;overflow:auto;line-height:1.7;white-space:pre}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:800;color:var(--green)}
+.live::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--green);animation:pulse 1.4s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.45)}70%{box-shadow:0 0 0 8px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+</style>
+</head>
+<body>
+<header>
+  <span class="badge">🌡️ ESP32 · SHT31 · PIR · MQTT · 模擬展示</span>
+  <h1>室內<span class="hot">熱傷害</span>風險守護</h1>
+  <p class="sub">為獨居長者與高溫室內環境設計的早期提醒系統：量測溫濕度、計算熱指數與室內 WBGT 近似值，
+  結合 PIR 活動量下降與補水提醒，提早發現「太熱、太久沒動、太久沒喝水」的組合風險。</p>
+</header>
+
+<main>
+  <!-- 情境控制 -->
+  <section class="card" style="margin-bottom:16px">
+    <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg></span>
+    模擬情境 <span class="live" id="liveTag">即時模擬中</span></h2>
+    <div class="controls" id="scenarios">
+      <button data-s="normal">☀️ 一般上午</button>
+      <button data-s="afternoon" class="active">🔥 悶熱午後</button>
+      <button data-s="heatwave">🚨 熱浪停電</button>
+      <button data-s="inactive">🛋️ 長者久未活動</button>
+      <button id="pauseBtn">⏸ 暫停模擬</button>
+    </div>
+    <div class="grid three">
+      <div><label class="slider">室內溫度 <span id="tempVal"></span></label><input type="range" id="temp" min="24" max="40" step="0.1" value="32.4"></div>
+      <div><label class="slider">相對濕度 <span id="rhVal"></span></label><input type="range" id="rh" min="30" max="95" step="1" value="74"></div>
+      <div><label class="slider">近 1 小時 PIR 活動次數 <span id="pirVal"></span></label><input type="range" id="pir" min="0" max="60" step="1" value="9"></div>
+    </div>
+  </section>
+
+  <!-- KPI -->
+  <section class="grid kpis" style="margin-bottom:16px">
+    <article class="card kpi">
+      <div class="label">室內溫度 <span class="pill warn" id="tempPill">偏高</span></div>
+      <div class="value"><span id="kTemp">--</span><span class="unit"> °C</span></div>
+      <div class="note">SHT31 量測 · 建議長者居室維持約 26–28 °C</div>
+    </article>
+    <article class="card kpi">
+      <div class="label">相對濕度 <span class="pill info" id="rhPill">悶濕</span></div>
+      <div class="value"><span id="kRh">--</span><span class="unit"> %RH</span></div>
+      <div class="note">濕度越高，汗液越難蒸發散熱</div>
+    </article>
+    <article class="card kpi">
+      <div class="label">熱指數 Heat Index <span class="pill danger" id="hiPill">危險</span></div>
+      <div class="value"><span id="kHi">--</span><span class="unit"> °C</span></div>
+      <div class="note">體感溫度（Rothfusz 公式換算）</div>
+    </article>
+    <article class="card kpi">
+      <div class="label">室內 WBGT 近似 <span class="pill warn" id="wbgtPill">注意</span></div>
+      <div class="value"><span id="kWbgt">--</span><span class="unit"> °C</span></div>
+      <div class="note">0.7×濕球 + 0.3×室溫（無日照近似）</div>
+    </article>
+  </section>
+
+  <!-- 風險分數 + 警示 -->
+  <section class="grid two" style="margin-bottom:16px">
+    <article class="card">
+      <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M12 8v5M12 16.5v.5"/></svg></span>綜合熱傷害風險分數</h2>
+      <div class="risk-wrap">
+        <div class="gauge">
+          <svg width="164" height="164" viewBox="0 0 164 164">
+            <circle cx="82" cy="82" r="70" fill="none" stroke="#ffedd5" stroke-width="16"/>
+            <circle id="gaugeArc" cx="82" cy="82" r="70" fill="none" stroke="#ea580c" stroke-width="16"
+              stroke-linecap="round" stroke-dasharray="439.8" stroke-dashoffset="160"/>
+          </svg>
+          <div class="center"><div class="score" id="riskScore">--</div><div class="of">/ 100 · <span id="riskLevel">計算中</span></div></div>
+        </div>
+        <div>
+          <div class="factor"><span>熱指數</span><div class="bar"><i id="fHi"></i></div><b id="fHiV"></b></div>
+          <div class="factor"><span>WBGT 近似</span><div class="bar"><i id="fWbgt"></i></div><b id="fWbgtV"></b></div>
+          <div class="factor"><span>活動量下降</span><div class="bar"><i id="fAct"></i></div><b id="fActV"></b></div>
+          <div class="factor"><span>補水間隔</span><div class="bar"><i id="fWater"></i></div><b id="fWaterV"></b></div>
+          <p class="note" style="color:var(--muted);font-size:13px;line-height:1.7;margin:4px 0 0">
+            分數為展示用啟發式加權（熱指數 40%＋WBGT 25%＋活動下降 20%＋補水間隔 15%），
+            用於提醒家人關心與降溫，<strong>不是醫療診斷</strong>。</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 21a2 2 0 004 0"/></svg></span>即時警示</h2>
+      <div id="alerts"></div>
+    </article>
+  </section>
+
+  <!-- 圖表 + 補水/活動 -->
+  <section class="grid two" style="margin-bottom:16px">
+    <article class="card">
+      <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 16l4-6 4 3 5-8"/></svg></span>近 2 小時趨勢（模擬）</h2>
+      <canvas id="chart" width="900" height="380" aria-label="溫度、熱指數與 WBGT 趨勢圖"></canvas>
+      <div class="legend">
+        <span><i class="dot" style="background:#ea580c"></i>室溫 °C</span>
+        <span><i class="dot" style="background:#dc2626"></i>熱指數 °C</span>
+        <span><i class="dot" style="background:#0d9488"></i>WBGT 近似 °C</span>
+        <span><i class="dot" style="background:#0284c7"></i>濕度 %（右軸概念）</span>
+      </div>
+    </article>
+
+    <div class="grid" style="align-content:start">
+      <article class="card">
+        <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 11-12 0c0-4 6-11 6-11z"/></svg></span>補水提醒</h2>
+        <div style="display:flex;justify-content:space-between;font-size:14px">
+          <span>今日已提醒確認</span><b><span id="waterCount">4</span> / 8 杯（約 200 mL／杯）</b>
+        </div>
+        <div class="water" id="cups"></div>
+        <div style="font-size:14px;color:var(--muted);line-height:1.7">
+          距上次補水：<b id="sinceWater" style="color:var(--ink)">--</b> 分鐘<br>
+          高溫時建議少量多次；心腎疾病者請依醫囑調整水量。
+        </div>
+        <button id="drinkBtn" style="margin-top:12px">💧 已喝水，記錄一杯</button>
+      </article>
+
+      <article class="card">
+        <h2><span class="icon"><svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="2"/><path d="M13 7l-3 5 3 3v6M10 12l-3 2M13 15l3 2 1 4"/></svg></span>PIR 活動量</h2>
+        <table>
+          <tr><th>指標</th><th>數值</th></tr>
+          <tr><td>近 1 小時觸發次數</td><td><b id="pirNow">--</b> 次</td></tr>
+          <tr><td>平日同時段基準</td><td>28 次</td></tr>
+          <tr><td>活動量變化</td><td><b id="pirDelta">--</b></td></tr>
+          <tr><td>最後一次活動</td><td><b id="lastMotion">--</b></td></tr>
+        </table>
+      </article>
+    </div>
+  </section>
+
+  <!-- AI 建議 + 事件 -->
+  <section class="grid two" style="margin-bottom:16px">
+    <article class="card">
+      <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>AI 每日建議（模擬）</h2>
+      <ul class="advice" id="advice"></ul>
+      <p style="color:var(--muted);font-size:13px;line-height:1.7">展示頁以規則引擎模擬 AI 建議文字；實際部署可串接本地模型，
+      依當日溫濕度曲線、活動量與補水紀錄產生給家人的一段話摘要。</p>
+    </article>
+
+    <article class="card">
+      <h2><span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>今日事件紀錄（模擬）</h2>
+      <ul class="timeline" id="events"></ul>
+    </article>
+  </section>
+
+  <!-- 系統說明 -->
+  <section class="grid three" style="margin-bottom:16px">
+    <article class="card">
+      <h3>🧩 硬體組成</h3>
+      <table>
+        <tr><td>ESP32 開發板</td><td>主控 + Wi-Fi / MQTT</td></tr>
+        <tr><td>SHT31</td><td>I2C 溫濕度（0x44）</td></tr>
+        <tr><td>HC-SR501 PIR</td><td>人體活動偵測</td></tr>
+        <tr><td>LED + 蜂鳴器（選配）</td><td>補水 / 高溫本地提醒</td></tr>
+      </table>
+    </article>
+    <article class="card">
+      <h3>📡 MQTT 主題</h3>
+      <p style="font-size:14px;line-height:1.9;margin:0">
+        發布：<code>indoor-heat-risk-guard/telemetry</code><br>
+        警示：<code>indoor-heat-risk-guard/alert</code><br>
+        指令：<code>indoor-heat-risk-guard/command</code>
+      </p>
+    </article>
+    <article class="card">
+      <h3>🧮 風險模型</h3>
+      <p style="font-size:14px;line-height:1.9;margin:0">
+        熱指數（Rothfusz）＋室內 WBGT 近似（Stull 濕球公式）
+        ＋PIR 活動下降率＋補水間隔，加權為 0–100 分。</p>
+    </article>
+  </section>
+
+  <section class="card">
+    <h2><span class="icon"><svg viewBox="0 0 24 24"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3"/></svg></span>MQTT 遙測封包預覽（即時模擬）</h2>
+    <div class="mqtt" id="mqttPreview"></div>
+  </section>
+</main>
+
+<footer>
+  <div class="disclaimer">
+    <strong>⚠️ 重要聲明：</strong>本專案為教學／展示用途的環境提醒系統，<strong>不是醫療器材</strong>，
+    不能診斷或治療熱衰竭、中暑等疾病。若長者出現頭暈、噁心、皮膚乾熱、意識不清等症狀，
+    請立即移至陰涼處降溫並撥打 119 或儘速就醫。補水量請依個人健康狀況與醫囑調整。
+  </div>
+  <p>Indoor Heat Risk Guard · ESP32 + SHT31 + PIR · 本頁所有數據皆為前端模擬，未連接真實裝置。</p>
+</footer>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const state={temp:32.4,rh:74,pir:9,water:4,sinceWater:95,lastMotionMin:18,paused:false,history:[]};
+const BASELINE_PIR=28;
+
+/* 熱指數 Rothfusz（°F 計算後轉回 °C） */
+function heatIndexC(tC,rh){
+  const T=tC*9/5+32,R=rh;
+  let hi=0.5*(T+61+(T-68)*1.2+R*0.094);
+  if(hi>=80){
+    hi=-42.379+2.04901523*T+10.14333127*R-0.22475541*T*R-0.00683783*T*T
+       -0.05481717*R*R+0.00122874*T*T*R+0.00085282*T*R*R-0.00000199*T*T*R*R;
+    if(R<13&&T>=80&&T<=112) hi-=((13-R)/4)*Math.sqrt((17-Math.abs(T-95))/17);
+    if(R>85&&T>=80&&T<=87)  hi+=((R-85)/10)*((87-T)/5);
+  }
+  return (hi-32)*5/9;
+}
+/* Stull (2011) 濕球溫度近似 */
+function wetBulbC(t,rh){
+  return t*Math.atan(0.151977*Math.sqrt(rh+8.313659))+Math.atan(t+rh)
+        -Math.atan(rh-1.676331)+0.00391838*Math.pow(rh,1.5)*Math.atan(0.023101*rh)-4.686035;
+}
+function wbgtIndoorC(t,rh){return 0.7*wetBulbC(t,rh)+0.3*t;}
+
+function risk(){
+  const hi=heatIndexC(state.temp,state.rh), wb=wbgtIndoorC(state.temp,state.rh);
+  const fHi   =clamp((hi-27)/(45-27)*100,0,100);
+  const fWb   =clamp((wb-24)/(33-24)*100,0,100);
+  const drop  =clamp((BASELINE_PIR-state.pir)/BASELINE_PIR,0,1);
+  const fAct  =clamp(drop*130,0,100);
+  const fWat  =clamp((state.sinceWater-45)/(180-45)*100,0,100);
+  const score =Math.round(fHi*.40+fWb*.25+fAct*.20+fWat*.15);
+  return{hi,wb,fHi,fWb,fAct,fWat,score,drop};
+}
+function levelOf(s){return s>=75?["高風險","#dc2626"]:s>=55?["中高風險","#ea580c"]:s>=35?["需注意","#f59e0b"]:["低風險","#16a34a"];}
+
+function seedHistory(){
+  state.history=[];
+  for(let i=47;i>=0;i--){
+    const wob=Math.sin(i/6)*0.7;
+    const t=state.temp-2.2+(47-i)/47*2.2+wob*0.4;
+    const rh=clamp(state.rh+4-(47-i)/47*4+wob*2,30,98);
+    state.history.push({t,rh,hi:heatIndexC(t,rh),wb:wbgtIndoorC(t,rh)});
+  }
+}
+function drawChart(){
+  const c=$("chart"),ctx=c.getContext("2d"),W=c.width,H=c.height;
+  ctx.clearRect(0,0,W,H);
+  const pad={l:46,r:16,t:16,b:34},iw=W-pad.l-pad.r,ih=H-pad.t-pad.b;
+  const lo=22,hi=48,y=v=>pad.t+ih-(clamp(v,lo,hi)-lo)/(hi-lo)*ih;
+  ctx.font="22px sans-serif";
+  for(let v=25;v<=45;v+=5){
+    ctx.strokeStyle="#ffedd5";ctx.beginPath();ctx.moveTo(pad.l,y(v));ctx.lineTo(W-pad.r,y(v));ctx.stroke();
+    ctx.fillStyle="#7c5a4a";ctx.fillText(v+"°",4,y(v)+7);
+  }
+  /* 危險帶：熱指數 38°C 以上 */
+  ctx.fillStyle="rgba(220,38,38,.07)";ctx.fillRect(pad.l,pad.t,iw,y(38)-pad.t);
+  ctx.fillStyle="#dc2626";ctx.fillText("熱指數危險區 ≥38°C",pad.l+10,pad.t+26);
+  const series=[["t","#ea580c"],["hi","#dc2626"],["wb","#0d9488"]];
+  const n=state.history.length,x=i=>pad.l+iw*i/(n-1);
+  for(const[key,color]of series){
+    ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.lineJoin="round";ctx.beginPath();
+    state.history.forEach((p,i)=>i?ctx.lineTo(x(i),y(p[key])):ctx.moveTo(x(i),y(p[key])));
+    ctx.stroke();
+    const last=state.history[n-1];
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(n-1),y(last[key]),6,0,7);ctx.fill();
+  }
+  ctx.fillStyle="#7c5a4a";
+  ctx.fillText("-2 小時",pad.l,H-8);ctx.fillText("現在",W-pad.r-48,H-8);
+}
+
+function renderCups(){
+  $("cups").innerHTML=Array.from({length:8},(_,i)=>
+    `<div class="cup"><i style="height:${i<state.water?82:0}%"></i></div>`).join("");
+  $("waterCount").textContent=state.water;
+}
+
+function render(){
+  const r=risk(),[lvl,color]=levelOf(r.score);
+  $("tempVal").textContent=state.temp.toFixed(1)+" °C";
+  $("rhVal").textContent=Math.round(state.rh)+" %";
+  $("pirVal").textContent=state.pir+" 次";
+  $("kTemp").textContent=state.temp.toFixed(1);
+  $("kRh").textContent=Math.round(state.rh);
+  $("kHi").textContent=r.hi.toFixed(1);
+  $("kWbgt").textContent=r.wb.toFixed(1);
+  const setPill=(id,txt,cls)=>{const e=$(id);e.textContent=txt;e.className="pill "+cls;};
+  setPill("tempPill",state.temp>=33?"過高":state.temp>=30?"偏高":"舒適",state.temp>=33?"danger":state.temp>=30?"warn":"ok");
+  setPill("rhPill",state.rh>=75?"悶濕":state.rh>=55?"適中":"乾燥",state.rh>=75?"warn":"ok");
+  setPill("hiPill",r.hi>=41?"極危險":r.hi>=38?"危險":r.hi>=32?"注意":"舒適",r.hi>=38?"danger":r.hi>=32?"warn":"ok");
+  setPill("wbgtPill",r.wb>=30?"高":r.wb>=27?"注意":"舒適",r.wb>=30?"danger":r.wb>=27?"warn":"ok");
+
+  $("riskScore").textContent=r.score;
+  $("riskLevel").textContent=lvl;
+  const arc=$("gaugeArc");
+  arc.style.stroke=color;
+  arc.style.strokeDashoffset=(439.8*(1-r.score/100)).toFixed(1);
+  for(const[id,v]of[["fHi",r.fHi],["fWbgt",r.fWb],["fAct",r.fAct],["fWater",r.fWat]]){
+    $(id).style.width=v+"%";$(id+"V").textContent=Math.round(v);
+  }
+
+  /* 警示 */
+  const alerts=[];
+  if(r.hi>=38)alerts.push(["red","🚨 熱指數達危險等級",`體感約 ${r.hi.toFixed(1)} °C，請開冷氣或電扇、拉上窗簾，並確認長者狀況。`]);
+  else if(r.hi>=32)alerts.push(["amber","⚠️ 室內偏熱",`體感約 ${r.hi.toFixed(1)} °C，建議加強通風與降溫。`]);
+  if(state.pir<=3)alerts.push(["red","🛋️ 長時間幾乎無活動",`近 1 小時僅 ${state.pir} 次 PIR 觸發，建議立即電話或到場確認。`]);
+  else if(r.drop>=0.5)alerts.push(["amber","📉 活動量明顯下降",`較平日基準減少 ${Math.round(r.drop*100)}%，留意精神與食慾變化。`]);
+  if(state.sinceWater>=120)alerts.push(["amber","💧 太久未補水",`距上次補水 ${state.sinceWater} 分鐘，請提醒少量多次喝水。`]);
+  if(!alerts.length)alerts.push(["green","✅ 目前狀況穩定","溫濕度、活動量與補水都在建議範圍內，維持通風即可。"]);
+  $("alerts").innerHTML=alerts.map(([c,t,d])=>`<div class="alert ${c}"><b>${t}</b>${d}</div>`).join("");
+
+  /* 活動與補水 */
+  $("pirNow").textContent=state.pir;
+  $("pirDelta").textContent=(r.drop>0?"▼ 減少 ":"▲ 增加 ")+Math.abs(Math.round((state.pir-BASELINE_PIR)/BASELINE_PIR*100))+"%";
+  $("lastMotion").textContent=state.lastMotionMin<=1?"剛剛":state.lastMotionMin+" 分鐘前";
+  $("sinceWater").textContent=state.sinceWater;
+  renderCups();
+
+  /* AI 建議（規則模擬） */
+  const adv=[];
+  adv.push(r.hi>=38?"午後體感溫度偏高，建議冷氣設定 26–27 °C 並搭配電扇循環，避免只開電扇吹熱風。"
+        :r.hi>=32?"室內已有些悶熱，午間拉上西曬窗簾、開啟通風，傍晚再評估是否開冷氣。"
+        :"今日室內溫濕度尚可，維持通風與遮陽即可。");
+  adv.push(state.sinceWater>=90?"已一段時間未補水，建議現在先喝 150–200 mL，之後每小時少量補充。"
+        :"補水節奏正常，持續少量多次，避免一次大量飲水。");
+  adv.push(r.drop>=0.5?"活動量較平日明顯減少，建議家人傍晚致電關心睡眠、食慾與頭暈情形。"
+        :"活動量接近平日基準，可安排傍晚短暫散步，避開正午高溫。");
+  adv.push("晚餐可清淡並補充湯品；若出現頭暈、噁心或皮膚乾熱，請立即降溫並就醫／撥打 119。");
+  $("advice").innerHTML=adv.map(a=>`<li>${a}</li>`).join("");
+
+  /* 事件 */
+  $("events").innerHTML=[
+    ["07:30","起床活動，PIR 偵測到客廳移動","green"],
+    ["09:00","補水提醒已確認（第 2 杯）","blue"],
+    ["11:40","室溫突破 31 °C，發送偏熱提醒","amber"],
+    ["13:15",state.pir<=3?"活動量異常偏低，已通知家人":"補水提醒已確認"],
+    ["現在",`風險分數 ${r.score}（${lvl}），持續監測中`]
+  ].map(([t,d])=>`<li><span class="time">${t}</span><span>${d}</span></li>`).join("");
+
+  /* MQTT 預覽 */
+  $("mqttPreview").textContent=JSON.stringify({
+    device:"indoor-heat-risk-guard-01",ts:new Date().toISOString(),
+    temp_c:+state.temp.toFixed(1),rh_pct:Math.round(state.rh),
+    heat_index_c:+r.hi.toFixed(1),wbgt_indoor_c:+r.wb.toFixed(1),
+    pir_count_1h:state.pir,last_motion_min_ago:state.lastMotionMin,
+    since_water_min:state.sinceWater,risk_score:r.score,risk_level:lvl
+  },null,2);
+
+  drawChart();
+}
+
+/* 情境 */
+const SCENARIOS={
+  normal:   {temp:27.8,rh:62,pir:26,sinceWater:40,lastMotionMin:3,water:5},
+  afternoon:{temp:32.4,rh:74,pir:9, sinceWater:95,lastMotionMin:18,water:4},
+  heatwave: {temp:36.8,rh:82,pir:5, sinceWater:150,lastMotionMin:32,water:3},
+  inactive: {temp:31.6,rh:70,pir:1, sinceWater:175,lastMotionMin:74,water:2}
+};
+function applyScenario(name){
+  Object.assign(state,SCENARIOS[name]);
+  $("temp").value=state.temp;$("rh").value=state.rh;$("pir").value=state.pir;
+  document.querySelectorAll("#scenarios button[data-s]").forEach(b=>
+    b.classList.toggle("active",b.dataset.s===name));
+  seedHistory();render();
+}
+document.querySelectorAll("#scenarios button[data-s]").forEach(b=>
+  b.addEventListener("click",()=>applyScenario(b.dataset.s)));
+
+for(const[id,key]of[["temp","temp"],["rh","rh"],["pir","pir"]]){
+  $(id).addEventListener("input",e=>{
+    state[key]=parseFloat(e.target.value);
+    if(key==="pir")state.lastMotionMin=state.pir>10?2:state.pir>3?15:60;
+    document.querySelectorAll("#scenarios button[data-s]").forEach(b=>b.classList.remove("active"));
+    render();
+  });
+}
+$("drinkBtn").addEventListener("click",()=>{
+  state.water=Math.min(8,state.water+1);state.sinceWater=0;render();
+});
+$("pauseBtn").addEventListener("click",e=>{
+  state.paused=!state.paused;
+  e.target.textContent=state.paused?"▶ 繼續模擬":"⏸ 暫停模擬";
+  $("liveTag").textContent=state.paused?"模擬已暫停":"即時模擬中";
+});
+
+/* 即時模擬：每 2.5 秒微幅漂移 */
+setInterval(()=>{
+  if(state.paused)return;
+  state.temp=clamp(state.temp+(Math.random()-0.46)*0.16,24,40);
+  state.rh=clamp(state.rh+(Math.random()-0.5)*1.4,30,95);
+  if(Math.random()<0.35){state.pir=clamp(state.pir+(Math.random()<0.5?-1:1),0,60);state.lastMotionMin=0;}
+  else state.lastMotionMin+=1;
+  state.sinceWater+=1;
+  $("temp").value=state.temp;$("rh").value=state.rh;$("pir").value=state.pir;
+  state.history.push({t:state.temp,rh:state.rh,
+    hi:heatIndexC(state.temp,state.rh),wb:wbgtIndoorC(state.temp,state.rh)});
+  state.history.shift();
+  render();
+},2500);
+
+seedHistory();render();
+</script>
+</body>
+</html>
